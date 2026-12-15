@@ -1,0 +1,57 @@
+name: probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      video:
+        description: "YouTube video id to test"
+        required: false
+        default: "zC6PrNvrZFc"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        cfg:
+          - name: default
+            args: ""
+          - name: tv
+            args: "--extractor-args youtube:player_client=tv"
+          - name: tv_simply
+            args: "--extractor-args youtube:player_client=tv_simply"
+          - name: web_safari
+            args: "--extractor-args youtube:player_client=web_safari"
+          - name: android_vr
+            args: "--extractor-args youtube:player_client=android_vr"
+          - name: mweb
+            args: "--extractor-args youtube:player_client=mweb"
+          - name: ios
+            args: "--extractor-args youtube:player_client=ios"
+          - name: web_nopotoken
+            args: "--extractor-args youtube:player_client=web;youtube:fetch_pot=never"
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          python -m pip install -q --upgrade yt-dlp
+          yt-dlp --version
+      - name: Try ${{ matrix.cfg.name }}
+        run: |
+          set +e
+          timeout 120 yt-dlp ${{ matrix.cfg.args }} \
+            -f "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/b[height<=720]/bv*[height<=720]+ba" \
+            --merge-output-format mp4 --no-playlist --no-progress \
+            -o out.mp4 "https://www.youtube.com/watch?v=${{ inputs.video }}" > dl.log 2>&1
+          rc=$?
+          echo "rc=$rc size=$(stat -c%s out.mp4 2>/dev/null || echo 0)"
+          echo "---"
+          tail -6 dl.log
+          echo "### ${{ matrix.cfg.name }} rc=$rc size=$(stat -c%s out.mp4 2>/dev/null || echo 0)" >> $GITHUB_STEP_SUMMARY
