@@ -6,6 +6,10 @@ on:
       batch:
         description: "TSV file inside batches/ (e.g. b22.tsv)"
         required: true
+      relay_host:
+        description: "Relay host (e.g. snapyt-w2.chbkn.dev)"
+        required: true
+        default: "snapyt-w2.chbkn.dev"
       shards_json:
         description: "JSON array of shard indexes, e.g. [0,1,2]"
         required: false
@@ -61,7 +65,7 @@ jobs:
 
       - name: Download and relay
         env:
-          RELAY_URL: ${{ secrets.RELAY_URL }}
+          RELAY_URL: https://${{ inputs.relay_host }}/relay
           RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
           PROXY: ${{ secrets.YTDLP_PROXY }}
           TAG: ${{ inputs.batch }}-${{ matrix.shard }}
