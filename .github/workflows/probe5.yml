@@ -1,0 +1,63 @@
+name: probe5
+
+on:
+  workflow_dispatch:
+    inputs:
+      video:
+        description: "video id"
+        required: true
+        default: "dQw4w9WgXcQ"
+
+jobs:
+  potclients:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      pot:
+        image: brainicism/bgutil-ytdlp-pot-provider:latest
+        ports:
+          - 4416:4416
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          python -m pip install -q --upgrade yt-dlp bgutil-ytdlp-pot-provider
+          yt-dlp --version
+      - name: Cookies
+        env:
+          COOKIES_B64: ${{ secrets.COOKIES_B64 }}
+        run: |
+          echo "$COOKIES_B64" | base64 -d > cookies.txt
+          echo "cookies rows: $(grep -c $'\t' cookies.txt)"
+      - name: Wait POT
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:4416/ping >/dev/null 2>&1; then echo "pot up"; exit 0; fi
+            sleep 2
+          done
+          echo "pot NOT up"
+      - name: Matrix of clients (formats only)
+        run: |
+          set +e
+          V="https://www.youtube.com/watch?v=${{ inputs.video }}"
+          POT="--extractor-args youtubepot-bgutilhttp:base_url=http://localhost:4416"
+          for cfg in "web" "web,default" "mweb" "tv_simply" "web_embedded"; do
+            echo "########## client=$cfg"
+            yt-dlp --cookies cookies.txt $POT \
+              --extractor-args "youtube:player_client=$cfg" -F "$V" 2>&1 | tail -25
+            echo
+          done
+      - name: Download web
+        run: |
+          set +e
+          V="https://www.youtube.com/watch?v=${{ inputs.video }}"
+          POT="--extractor-args youtubepot-bgutilhttp:base_url=http://localhost:4416"
+          timeout 300 yt-dlp --cookies cookies.txt $POT \
+            --extractor-args "youtube:player_client=web" \
+            -f "bv*[height<=720]+ba/b[height<=720]/b" --merge-output-format mp4 -o out.mp4 "$V" 2>&1 | tail -12
+          echo "size=$(stat -c%s out.mp4 2>/dev/null || echo 0)"
