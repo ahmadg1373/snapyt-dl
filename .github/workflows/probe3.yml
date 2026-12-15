@@ -1,0 +1,64 @@
+name: probe3
+
+on:
+  workflow_dispatch:
+    inputs:
+      video:
+        description: "YouTube video id"
+        required: false
+        default: "zC6PrNvrZFc"
+
+jobs:
+  warp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg wireguard-tools >/dev/null
+          python -m pip install -q --upgrade yt-dlp
+          curl -fsSL -o /tmp/wgcf https://github.com/ViRb3/wgcf/releases/download/v2.2.22/wgcf_2.2.22_linux_amd64
+          chmod +x /tmp/wgcf
+      - name: Bring up WARP
+        run: |
+          set +e
+          cd /tmp
+          ./wgcf register --accept-tos 2>&1 | tail -3
+          ./wgcf generate 2>&1 | tail -3
+          sed -i 's/^Address.*/Address = 172.16.0.2\/32, 2606:4700:110:8a36:df92:102a:9602:fa18\/128/' wgcf-profile.conf
+          sudo cp wgcf-profile.conf /etc/wireguard/wg0.conf
+          sudo wg-quick up wg0 2>&1 | tail -5
+          sleep 3
+          echo "egress ip:"; curl -s --max-time 20 https://api.ipify.org; echo
+      - name: yt-dlp via WARP
+        run: |
+          set +e
+          timeout 300 yt-dlp --no-playlist --no-progress \
+            -f "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/b[height<=720]/bv*[height<=720]+ba" \
+            --merge-output-format mp4 -o out.mp4 \
+            "https://www.youtube.com/watch?v=${{ inputs.video }}" > dl.log 2>&1
+          rc=$?
+          echo "WARP rc=$rc size=$(stat -c%s out.mp4 2>/dev/null || echo 0)"
+          tail -8 dl.log
+          echo "### WARP rc=$rc size=$(stat -c%s out.mp4 2>/dev/null || echo 0)" >> $GITHUB_STEP_SUMMARY
+
+  alt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Probe third-party front-ends
+        run: |
+          set +e
+          python probe_alt.py "${{ inputs.video }}" | tee alt.txt
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          cat alt.txt >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
