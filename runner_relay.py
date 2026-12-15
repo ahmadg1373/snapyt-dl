@@ -49,6 +49,7 @@ FTP_DIR = os.environ.get("FTP_DIR", "wrestling-ftp/UWW")
 
 LIMIT_N = int(os.environ.get("LIMIT_N", "6"))
 LIMIT_WINDOW = int(os.environ.get("LIMIT_WINDOW", "150"))
+LIMIT_COOLDOWN = int(os.environ.get("LIMIT_COOLDOWN", "600"))
 PROXY = os.environ.get("PROXY", "")
 
 UPLOG = os.path.join(OUTDIR, "%s_done.tsv" % TAG)
@@ -62,6 +63,7 @@ RETRY = [0]
 PAUSE = [0.0]
 BLOCKS = []
 LIMITED = [False]
+LIMIT_UNTIL = [0.0]
 SRC = [{"snapyt": 0, "ytdlp": 0}]
 
 
@@ -88,6 +90,7 @@ def append(p, line):
 
 def raise_limit(reason):
     """Record a SnapYT limit and alert once, immediately."""
+    LIMIT_UNTIL[0] = time.time() + LIMIT_COOLDOWN
     if LIMITED[0]:
         return
     LIMITED[0] = True
@@ -101,6 +104,11 @@ def raise_limit(reason):
         pass
     log("LIMIT-ALERT " + msg)
     print("::error title=SnapYT limit::" + msg, flush=True)
+    del BLOCKS[:]
+
+
+def limited_now():
+    return time.time() < LIMIT_UNTIL[0]
 
 
 def note_block(key=None):
@@ -453,21 +461,27 @@ def job(pair):
     jw("START vid=%s" % vid)
     info = None
 
-    if not LIMITED[0]:
-        for att in range(3):
-            if time.time() - t0 > DEADLINE:
-                jw("deadline")
+    att = 0
+    while not info and att < 4 and time.time() - t0 < DEADLINE:
+        if limited_now():
+            wait = min(LIMIT_UNTIL[0] - time.time(), DEADLINE - (time.time() - t0))
+            if wait <= 0:
+                jw("cooldown exceeds deadline")
                 break
-            try:
-                info = build_snapyt(vid, name, wdir, jw)
-            except Exception as e:
-                jw("EXC " + str(e)[:200])
-                info = None
-            if info:
-                SRC[0]["snapyt"] += 1
-                break
-            jw("snapyt attempt %d failed" % (att + 1))
-            time.sleep(4)
+            jw("snapyt cooling down %.0fs" % wait)
+            time.sleep(min(wait, 60))
+            continue
+        try:
+            info = build_snapyt(vid, name, wdir, jw)
+        except Exception as e:
+            jw("EXC " + str(e)[:200])
+            info = None
+        if info:
+            SRC[0]["snapyt"] += 1
+            break
+        att += 1
+        jw("snapyt attempt %d failed" % att)
+        time.sleep(4)
 
     if not info:
         jw("fallback: yt-dlp")
