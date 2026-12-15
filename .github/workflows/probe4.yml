@@ -1,0 +1,48 @@
+name: probe4
+
+on:
+  workflow_dispatch:
+    inputs:
+      video:
+        description: "video id"
+        required: true
+        default: "dQw4w9WgXcQ"
+      args:
+        description: "extra yt-dlp args"
+        required: false
+        default: ""
+
+jobs:
+  one:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          python -m pip install -q --upgrade yt-dlp
+      - name: Cookies
+        env:
+          COOKIES_B64: ${{ secrets.COOKIES_B64 }}
+        run: |
+          if [ -n "$COOKIES_B64" ]; then
+            echo "$COOKIES_B64" | base64 -d > cookies.txt
+            echo "cookies rows: $(grep -c $'\t' cookies.txt)"
+          fi
+      - name: Formats
+        run: |
+          set +e
+          yt-dlp --cookies cookies.txt ${{ inputs.args }} -F \
+            "https://www.youtube.com/watch?v=${{ inputs.video }}" 2>&1 | tail -40
+      - name: Download
+        run: |
+          set +e
+          timeout 300 yt-dlp --cookies cookies.txt ${{ inputs.args }} --no-playlist \
+            -f "bv*[height<=720]+ba/b[height<=720]/b" --merge-output-format mp4 -o out.mp4 \
+            "https://www.youtube.com/watch?v=${{ inputs.video }}" 2>&1 | tail -15
+          echo "size=$(stat -c%s out.mp4 2>/dev/null || echo 0)"
