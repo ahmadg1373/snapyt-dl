@@ -75,6 +75,8 @@ jobs:
           ANW: "2"
           CHUNK_MB: ${{ inputs.chunk_mb }}
           DEADLINE: ${{ inputs.deadline }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards_total }}
           OUTDIR: /tmp/out
           WORKROOT: /tmp/work
         run: |

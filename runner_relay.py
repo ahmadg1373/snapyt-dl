@@ -39,6 +39,8 @@ CS = int(os.environ.get("CHUNK_MB", "4")) * 1024 * 1024
 VNW = int(os.environ.get("VNW", "8"))
 ANW = int(os.environ.get("ANW", "2"))
 DEADLINE = int(os.environ.get("DEADLINE", "900"))
+SHARD = int(os.environ.get("SHARD", "0"))
+SHARDS = max(1, int(os.environ.get("SHARDS", "1")))
 
 RELAY_URL = os.environ.get("RELAY_URL", "")
 RELAY_TOKEN = os.environ.get("RELAY_TOKEN", "")
@@ -515,8 +517,10 @@ def main():
             continue
         pairs.append((parts[0].strip(), parts[1].strip()))
     todo = [p for p in pairs if p[1] not in done]
-    log("RUN-START total=%d preskip=%d todo=%d K=%d relay=%s" % (
-        len(pairs), len(pairs) - len(todo), len(todo), K, RELAY_URL))
+    if SHARDS > 1:
+        todo = [p for i, p in enumerate(todo) if i % SHARDS == SHARD]
+    log("RUN-START total=%d preskip=%d todo=%d K=%d shard=%d/%d relay=%s" % (
+        len(pairs), len(pairs) - len(todo), len(todo), K, SHARD, SHARDS, RELAY_URL))
 
     def safe_job(p):
         try:
