@@ -151,6 +151,45 @@ def relay_put(path, name):
     return size
 
 
+def _relay_base():
+    return RELAY_URL.rsplit("/", 1)[0]
+
+
+def relay_has(name, size, tries=1):
+    """Ask the relay whether `name` already exists with exactly `size` bytes."""
+    url = "%s/ls?token=%s&dir=%s" % (_relay_base(), urllib.parse.quote(RELAY_TOKEN, safe=""),
+                                     urllib.parse.quote(FTP_DIR, safe=""))
+    for _ in range(tries):
+        try:
+            with urllib.request.urlopen(url, timeout=180) as r:
+                j = json.loads(r.read().decode("utf-8", "ignore"))
+            names = j.get("names") or {}
+            return int(names.get(name, -1)) == int(size)
+        except Exception:
+            time.sleep(3)
+    return False
+
+
+def relay_deliver(path, name, jw):
+    """Upload with verification. A broken pipe still counts if the file landed."""
+    size = os.path.getsize(path)
+    if relay_has(name, size):
+        jw("already on FTP, skipping upload")
+        return size
+    last = None
+    for att in range(4):
+        try:
+            return relay_put(path, name)
+        except Exception as e:
+            last = e
+            jw("upload attempt %d failed: %s" % (att + 1, str(e)[:120]))
+            if relay_has(name, size, tries=4):
+                jw("verified on FTP after error (attempt %d)" % (att + 1))
+                return size
+            time.sleep(5 + 5 * att)
+    raise RuntimeError(str(last)[:200])
+
+
 def job(pair):
     vid, name = pair
     wdir = os.path.join(WORKROOT, re.sub(r"[^A-Za-z0-9._-]", "_", name)[:80])
@@ -182,7 +221,7 @@ def job(pair):
     mbps = size / 1048576.0 / max(secs, 0.001)
     log("BUILT %s %dMB dur=%.0fs in %.0fs (%.1f MB/s)" % (name, size // 1048576, dur, secs, mbps))
     try:
-        relay_put(out, name)
+        relay_deliver(out, name, jw)
         append(UPLOG, "%s\t%d" % (name, size))
         with LOCK:
             COUNTERS["ok"] += 1
