@@ -114,7 +114,9 @@ def build(vid, name, wdir, jw):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=DEADLINE + 600)
     secs = time.time() - t0
     if not os.path.exists(out) or os.path.getsize(out) < 200000:
-        jw("yt-dlp failed rc=%d %.0fs %s" % (r.returncode, secs, (r.stderr or "")[-250:]))
+        msg = "yt-dlp failed rc=%d %.0fs %s" % (r.returncode, secs, (r.stderr or "")[-250:])
+        jw(msg)
+        log("DLERR %s :: %s" % (name, msg.replace("\n", " | ")[:400]))
         return None
     dur, err = probe_ok(out)
     if dur is None:
