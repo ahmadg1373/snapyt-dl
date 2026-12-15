@@ -103,7 +103,7 @@ def build(vid, name, wdir, jw):
            "--concurrent-fragments", str(CF),
            "--retries", "10", "--fragment-retries", "20",
            "--socket-timeout", "30",
-           "-f", "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/b[height<=720]/bv*[height<=720]+ba",
+           "-f", "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720]+ba/b[height<=720]/b",
            "--merge-output-format", "mp4", "-o", out]
     if os.path.exists("cookies.txt"):
         cmd += ["--cookies", "cookies.txt"]
