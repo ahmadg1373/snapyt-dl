@@ -1,0 +1,103 @@
+name: batch
+
+on:
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: "TSV file inside batches/ (e.g. b22.tsv)"
+        required: true
+      shards_json:
+        description: "JSON array of shard indexes, e.g. [0,1,2]"
+        required: false
+        default: "[0]"
+      shards_total:
+        description: "Total shards (must match shards_json length)"
+        required: false
+        default: "1"
+      k:
+        description: "Parallel items per runner"
+        required: false
+        default: "3"
+      vnw:
+        description: "Parallel connections per video chunk job"
+        required: false
+        default: "8"
+      chunk_mb:
+        description: "Chunk size in MB"
+        required: false
+        default: "4"
+      deadline:
+        description: "Per-item deadline seconds"
+        required: false
+        default: "900"
+
+concurrency:
+  group: batch-${{ inputs.batch }}-${{ inputs.shards_total }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: ${{ fromJSON(inputs.shards_json) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg aria2 >/dev/null
+          python -m pip install -q --upgrade yt-dlp
+          ffmpeg -version | head -1
+          yt-dlp --version
+
+      - name: Download and relay
+        env:
+          RELAY_URL: ${{ secrets.RELAY_URL }}
+          RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
+          PROXY: ${{ secrets.YTDLP_PROXY }}
+          TAG: ${{ inputs.batch }}-${{ matrix.shard }}
+          PAIRS: batches/${{ inputs.batch }}
+          K: ${{ inputs.k }}
+          VNW: ${{ inputs.vnw }}
+          ANW: "2"
+          CHUNK_MB: ${{ inputs.chunk_mb }}
+          DEADLINE: ${{ inputs.deadline }}
+          OUTDIR: /tmp/out
+          WORKROOT: /tmp/work
+        run: |
+          python runner_relay.py
+
+      - name: Report
+        if: always()
+        run: |
+          echo "### shard ${{ matrix.shard }}" >> $GITHUB_STEP_SUMMARY
+          if [ -f /tmp/out/*_limit.txt ]; then
+            echo "**SNAPYT LIMIT DETECTED**" >> $GITHUB_STEP_SUMMARY
+            cat /tmp/out/*_limit.txt >> $GITHUB_STEP_SUMMARY
+          fi
+          for f in /tmp/out/*_done.tsv /tmp/out/*_fail.tsv; do
+            [ -f "$f" ] || continue
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "\`$(basename $f)\` lines: $(wc -l < $f)" >> $GITHUB_STEP_SUMMARY
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: out-${{ inputs.batch }}-${{ matrix.shard }}
+          path: |
+            /tmp/out/*_done.tsv
+            /tmp/out/*_fail.tsv
+            /tmp/out/*_limit.txt
+            /tmp/out/*.log
+          if-no-files-found: ignore
+          retention-days: 14
