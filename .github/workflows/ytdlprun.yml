@@ -1,0 +1,102 @@
+name: ytdlprun
+
+on:
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: "TSV file under batches/ (videoId<TAB>filename)"
+        required: true
+      relay_host:
+        description: "Chabokan relay host"
+        required: true
+      shards_json:
+        description: "JSON array of shard indexes, e.g. [0,1]"
+        required: false
+        default: "[0]"
+      shards_total:
+        description: "Total number of shards"
+        required: false
+        default: "1"
+      k:
+        description: "Parallel jobs"
+        required: false
+        default: "4"
+      cf:
+        description: "yt-dlp concurrent fragments"
+        required: false
+        default: "16"
+      deadline:
+        description: "Per-item deadline (s)"
+        required: false
+        default: "1800"
+      ftp_dir:
+        description: "FTP target dir"
+        required: false
+        default: "wrestling-ftp/UWW"
+      limit_n:
+        description: "Unused (snapyt compat)"
+        required: false
+        default: "12"
+      limit_cooldown:
+        description: "Unused (snapyt compat)"
+        required: false
+        default: "300"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: ${{ fromJson(inputs.shards_json) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          python -m pip install -q --upgrade yt-dlp
+          yt-dlp --version
+      - name: Fetch batch
+        run: |
+          mkdir -p /app/out
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/main/batches/${{ inputs.batch }}" \
+            -o "/app/${{ inputs.batch }}"
+          echo "rows: $(wc -l < /app/${{ inputs.batch }})"
+      - name: Cookies
+        env:
+          COOKIES_B64: ${{ secrets.COOKIES_B64 }}
+        run: |
+          if [ -n "$COOKIES_B64" ]; then
+            echo "$COOKIES_B64" | base64 -d > cookies.txt
+            echo "cookies rows: $(grep -c $'\t' cookies.txt)"
+          else
+            echo "NO COOKIES SECRET"
+          fi
+      - name: Run shard ${{ matrix.shard }}
+        env:
+          TAG: ${{ inputs.batch }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards_total }}
+          K: ${{ inputs.k }}
+          CF: ${{ inputs.cf }}
+          DEADLINE: ${{ inputs.deadline }}
+          FTP_DIR: ${{ inputs.ftp_dir }}
+          RELAY_URL: "https://${{ inputs.relay_host }}/relay"
+          RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
+          PAIRS: "/app/${{ inputs.batch }}"
+          OUTDIR: "/app/out"
+        run: |
+          set +e
+          python runner_ytdlp.py 2>&1 | tee run.log
+          tail -3 run.log >> $GITHUB_STEP_SUMMARY
+      - name: Show failures
+        if: always()
+        run: |
+          f="/app/out/${{ inputs.batch }}_fail.tsv"
+          if [ -f "$f" ]; then echo "### failures ($(wc -l < $f))" >> $GITHUB_STEP_SUMMARY; tail -30 "$f" >> $GITHUB_STEP_SUMMARY; fi

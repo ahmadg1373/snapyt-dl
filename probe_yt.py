@@ -42,7 +42,7 @@ def main():
                   "youtubepot-bgutilhttp:base_url=" + os.environ["POT_BASE"]]
     cmd = [
         "yt-dlp", "--no-playlist", "--no-progress", "--no-warnings",
-        "-f", "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/b[height<=720]/bv*[height<=720]+ba",
+        "-f", "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720]+ba/b[height<=720]/b",
         "--merge-output-format", "mp4", "-o", "out.mp4",
     ] + extra + ["https://www.youtube.com/watch?v=" + vid]
     t0 = time.time()
@@ -52,6 +52,13 @@ def main():
     print("CFG=%s rc=%d size=%d secs=%.0f" % (cfg, r.returncode, size, secs))
     tail = (r.stderr or "").strip()[-700:]
     print("ERRTAIL:", tail.replace("\n", " | "))
+    if size == 0:
+        fl = subprocess.run(
+            ["yt-dlp", "--no-playlist", "--no-warnings", "-F"] + extra +
+            ["https://www.youtube.com/watch?v=" + vid],
+            capture_output=True, text=True)
+        print("FORMATS:")
+        print((fl.stdout or "")[-2500:])
     with open("result.txt", "w") as fh:
         fh.write("CFG=%s rc=%d size=%d secs=%.0f\n%s\n" % (cfg, r.returncode, size, secs, tail))
     return 0
