@@ -124,7 +124,7 @@ def build(vid, name, wdir, jw):
         transient = ("Video unavailable" in err or "not a bot" in err
                      or "confirm you" in err or "HTTP Error 429" in err
                      or "Too Many Requests" in err or "timed out" in err.lower())
-        msg = "yt-dlp failed rc=%d %.0fs %s" % (r.returncode, time.time() - t0, err[-250:])
+        msg = "yt-dlp failed rc=%d %.0fs %s" % (r.returncode, time.time() - t0, err[-800:])
         jw(msg)
         log("DLERR %s att=%d :: %s" % (name, att + 1, msg.replace("\n", " | ")[:400]))
         if not transient or att == 3:
@@ -273,8 +273,9 @@ def main():
     todo = [p for p in pairs if p[1] not in done]
     if SHARDS > 1:
         todo = [p for i, p in enumerate(todo) if i % SHARDS == SHARD]
-    log("RUN-START pairs=%d todo=%d K=%d cf=%d shard=%d/%d relay=%s cookies=%s" % (
-        len(pairs), len(todo), K, CF, SHARD, SHARDS, RELAY_URL, os.path.exists("cookies.txt")))
+    log("RUN-START pairs=%d todo=%d K=%d cf=%d shard=%d/%d relay=%s cookies=%s deno=%s" % (
+        len(pairs), len(todo), K, CF, SHARD, SHARDS, RELAY_URL, os.path.exists("cookies.txt"),
+        shutil.which("deno")))
 
     t0 = time.time()
     with ThreadPoolExecutor(max_workers=K) as ex:
