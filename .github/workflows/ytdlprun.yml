@@ -68,10 +68,10 @@ jobs:
           yt-dlp --version
       - name: Fetch batch
         run: |
-          mkdir -p /app/out
+          mkdir -p "$GITHUB_WORKSPACE/app/out"
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/main/batches/${{ inputs.batch }}" \
-            -o "/app/${{ inputs.batch }}"
-          echo "rows: $(wc -l < /app/${{ inputs.batch }})"
+            -o "$GITHUB_WORKSPACE/app/${{ inputs.batch }}"
+          echo "rows: $(wc -l < $GITHUB_WORKSPACE/app/${{ inputs.batch }})"
       - name: Cookies
         env:
           COOKIES_B64: ${{ secrets.COOKIES_B64 }}
@@ -93,8 +93,8 @@ jobs:
           FTP_DIR: ${{ inputs.ftp_dir }}
           RELAY_URL: "https://${{ inputs.relay_host }}/relay"
           RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
-          PAIRS: "/app/${{ inputs.batch }}"
-          OUTDIR: "/app/out"
+          PAIRS: "${{ github.workspace }}/app/${{ inputs.batch }}"
+          OUTDIR: "${{ github.workspace }}/app/out"
         run: |
           set +e
           python runner_ytdlp.py 2>&1 | tee run.log
@@ -102,5 +102,5 @@ jobs:
       - name: Show failures
         if: always()
         run: |
-          f="/app/out/${{ inputs.batch }}_fail.tsv"
+          f="$GITHUB_WORKSPACE/app/out/${{ inputs.batch }}_fail.tsv"
           if [ -f "$f" ]; then echo "### failures ($(wc -l < $f))" >> $GITHUB_STEP_SUMMARY; tail -30 "$f" >> $GITHUB_STEP_SUMMARY; fi
