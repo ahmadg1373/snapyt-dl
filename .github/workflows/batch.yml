@@ -38,6 +38,14 @@ on:
         description: "Target folder on FTP"
         required: false
         default: "wrestling-ftp/UWW"
+      limit_n:
+        description: "Distinct SnapYT blocks before cooldown"
+        required: false
+        default: "12"
+      limit_cooldown:
+        description: "Cooldown seconds after a block"
+        required: false
+        default: "300"
 
 concurrency:
   group: batch-${{ inputs.batch }}-${{ inputs.relay_host }}-${{ inputs.shards_total }}
@@ -80,6 +88,9 @@ jobs:
           CHUNK_MB: ${{ inputs.chunk_mb }}
           DEADLINE: ${{ inputs.deadline }}
           FTP_DIR: ${{ inputs.ftp_dir }}
+          LIMIT_N: ${{ inputs.limit_n }}
+          LIMIT_WINDOW: "180"
+          LIMIT_COOLDOWN: ${{ inputs.limit_cooldown }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ inputs.shards_total }}
           OUTDIR: /tmp/out
