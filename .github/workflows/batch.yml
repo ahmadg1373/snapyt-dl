@@ -34,6 +34,10 @@ on:
         description: "Per-item deadline seconds"
         required: false
         default: "900"
+      ftp_dir:
+        description: "Target folder on FTP"
+        required: false
+        default: "wrestling-ftp/UWW"
 
 concurrency:
   group: batch-${{ inputs.batch }}-${{ inputs.shards_total }}
@@ -75,11 +79,25 @@ jobs:
           ANW: "2"
           CHUNK_MB: ${{ inputs.chunk_mb }}
           DEADLINE: ${{ inputs.deadline }}
+          FTP_DIR: ${{ inputs.ftp_dir }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ inputs.shards_total }}
           OUTDIR: /tmp/out
           WORKROOT: /tmp/work
+          DONE_NAMES: /tmp/done.txt
         run: |
+          python - <<'PY'
+          import os, json, urllib.request
+          url = os.environ['RELAY_URL'].replace('/relay', '/ls') + '?token=' + os.environ['RELAY_TOKEN'] + '&dir=' + os.environ.get('FTP_DIR','')
+          try:
+              d = json.load(urllib.request.urlopen(url, timeout=300))
+              names = list(d.get('names', {}).keys())
+              open('/tmp/done.txt','w').write('\n'.join(names))
+              print('existing on ftp:', len(names))
+          except Exception as e:
+              print('ls failed, continuing without skip list:', e)
+              open('/tmp/done.txt','w').write('')
+          PY
           python runner_relay.py
 
       - name: Report

@@ -45,6 +45,7 @@ SHARDS = max(1, int(os.environ.get("SHARDS", "1")))
 RELAY_URL = os.environ.get("RELAY_URL", "")
 RELAY_TOKEN = os.environ.get("RELAY_TOKEN", "")
 RELAY_TIMEOUT = int(os.environ.get("RELAY_TIMEOUT", "3600"))
+FTP_DIR = os.environ.get("FTP_DIR", "wrestling-ftp/UWW")
 
 LIMIT_N = int(os.environ.get("LIMIT_N", "6"))
 LIMIT_WINDOW = int(os.environ.get("LIMIT_WINDOW", "150"))
@@ -412,6 +413,7 @@ def relay_put(path, name):
     hdrs = {
         "x-relay-token": RELAY_TOKEN,
         "x-name": urllib.parse.quote(name, safe=""),
+        "x-dir": FTP_DIR,
         "content-type": "application/octet-stream",
         "content-length": str(size),
     }
