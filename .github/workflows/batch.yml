@@ -40,7 +40,7 @@ on:
         default: "wrestling-ftp/UWW"
 
 concurrency:
-  group: batch-${{ inputs.batch }}-${{ inputs.shards_total }}
+  group: batch-${{ inputs.batch }}-${{ inputs.relay_host }}-${{ inputs.shards_total }}
   cancel-in-progress: false
 
 jobs:
