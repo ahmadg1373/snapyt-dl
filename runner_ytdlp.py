@@ -111,12 +111,27 @@ def build(vid, name, wdir, jw):
         cmd += ["--proxy", PROXY]
     cmd.append("https://www.youtube.com/watch?v=" + vid)
     t0 = time.time()
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=DEADLINE + 600)
+    r = None
+    for att in range(4):
+        try:
+            os.path.exists(out) and os.remove(out)
+        except Exception:
+            pass
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=DEADLINE + 600)
+        if os.path.exists(out) and os.path.getsize(out) >= 200000:
+            break
+        err = (r.stderr or "")
+        transient = ("Video unavailable" in err or "not a bot" in err
+                     or "confirm you" in err or "HTTP Error 429" in err
+                     or "Too Many Requests" in err or "timed out" in err.lower())
+        msg = "yt-dlp failed rc=%d %.0fs %s" % (r.returncode, time.time() - t0, err[-250:])
+        jw(msg)
+        log("DLERR %s att=%d :: %s" % (name, att + 1, msg.replace("\n", " | ")[:400]))
+        if not transient or att == 3:
+            return None
+        time.sleep(20 + 20 * att)
     secs = time.time() - t0
     if not os.path.exists(out) or os.path.getsize(out) < 200000:
-        msg = "yt-dlp failed rc=%d %.0fs %s" % (r.returncode, secs, (r.stderr or "")[-250:])
-        jw(msg)
-        log("DLERR %s :: %s" % (name, msg.replace("\n", " | ")[:400]))
         return None
     dur, err = probe_ok(out)
     if dur is None:
