@@ -1,0 +1,115 @@
+name: probe2
+
+on:
+  workflow_dispatch:
+    inputs:
+      video:
+        description: "YouTube video id"
+        required: false
+        default: "zC6PrNvrZFc"
+      use_cookies:
+        description: "Use COOKIES_B64 secret (1/0)"
+        required: false
+        default: "0"
+
+jobs:
+  clients:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        cfg:
+          - default
+          - web_nopotoken
+          - web_embedded
+          - tv_embedded
+          - android
+          - ios
+          - mweb
+          - web_music
+          - tv
+          - android_vr
+          - web_safari
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          python -m pip install -q --upgrade yt-dlp
+          yt-dlp --version
+      - name: Cookies
+        if: ${{ inputs.use_cookies == '1' }}
+        env:
+          COOKIES_B64: ${{ secrets.COOKIES_B64 }}
+        run: |
+          if [ -n "$COOKIES_B64" ]; then
+            echo "$COOKIES_B64" | base64 -d > cookies.txt
+            echo "cookies bytes: $(stat -c%s cookies.txt)"
+          else
+            echo "no COOKIES_B64 secret"
+          fi
+      - name: Probe ${{ matrix.cfg }}
+        env:
+          USE_COOKIES: ${{ inputs.use_cookies }}
+        run: |
+          set +e
+          timeout 300 python probe_yt.py "${{ inputs.video }}" "${{ matrix.cfg }}"
+          cat result.txt >> $GITHUB_STEP_SUMMARY || true
+
+  pot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      pot:
+        image: brainicism/bgutil-ytdlp-pot-provider:latest
+        ports:
+          - 4416:4416
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        cfg:
+          - web_pot
+          - tv
+          - default
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          python -m pip install -q --upgrade yt-dlp bgutil-ytdlp-pot-provider
+          yt-dlp --version
+      - name: Cookies
+        if: ${{ inputs.use_cookies == '1' }}
+        env:
+          COOKIES_B64: ${{ secrets.COOKIES_B64 }}
+        run: |
+          if [ -n "$COOKIES_B64" ]; then
+            echo "$COOKIES_B64" | base64 -d > cookies.txt
+            echo "cookies bytes: $(stat -c%s cookies.txt)"
+          fi
+      - name: Wait for POT provider
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:4416/ping >/dev/null 2>&1; then echo "pot up"; exit 0; fi
+            sleep 2
+          done
+          echo "pot not reachable (continuing anyway)"
+      - name: Probe POT ${{ matrix.cfg }}
+        env:
+          USE_COOKIES: ${{ inputs.use_cookies }}
+          POT_BASE: "http://localhost:4416"
+        run: |
+          set +e
+          timeout 300 python probe_yt.py "${{ inputs.video }}" "${{ matrix.cfg }}"
+          cat result.txt >> $GITHUB_STEP_SUMMARY || true
