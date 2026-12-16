@@ -93,6 +93,7 @@ jobs:
           FTP_DIR: ${{ inputs.ftp_dir }}
           RELAY_URL: "https://${{ inputs.relay_host }}/relay"
           RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
+          RELAY_TIMEOUT: "300"
           PAIRS: "${{ github.workspace }}/app/${{ inputs.batch }}"
           OUTDIR: "${{ github.workspace }}/app/out"
         run: |
