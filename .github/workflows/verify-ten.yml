@@ -1,0 +1,30 @@
+name: verify-ten
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: verify-ten
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: denoland/setup-deno@v2
+      - name: Dependencies
+        run: |
+          if ! command -v ffprobe; then
+            sudo apt-get update -qq
+            sudo apt-get install -y ffmpeg
+          fi
+          python -m pip install -q "yt-dlp[default]"
+          yt-dlp --version
+      - name: Run sample
+        env:
+          RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
+        run: python -u verify_ten.py
