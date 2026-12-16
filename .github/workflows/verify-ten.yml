@@ -15,16 +15,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - uses: denoland/setup-deno@v2
       - name: Dependencies
         run: |
-          if ! command -v ffprobe; then
+          if ! command -v ffprobe || ! command -v aria2c; then
             sudo apt-get update -qq
-            sudo apt-get install -y ffmpeg
+            sudo apt-get install -y ffmpeg aria2
           fi
-          python -m pip install -q "yt-dlp[default]"
-          yt-dlp --version
       - name: Run sample
-        env:
-          RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
         run: python -u verify_ten.py

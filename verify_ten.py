@@ -1,37 +1,32 @@
 import concurrent.futures
-import http.client
+import urllib.error
+import runner_relay as snap
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import time
 
-TOKEN = os.environ.pop("RELAY_TOKEN")
 ROWS = Path("batches/b23.tsv").read_text(encoding="utf-8-sig").splitlines()
 SAMPLE = [*range(333, 342), 343]
 
 
-def transfer(path):
-    sent = 0
-    connection = http.client.HTTPSConnection("snapyt-h1.chbkn.dev", timeout=45)
-    try:
-        with path.open("rb") as source:
-            while data := source.read(1024 * 1024):
-                connection.request("POST", "/speed", data, {"x-relay-token": TOKEN})
-                response = connection.getresponse()
-                if response.status != 200:
-                    raise ValueError("HTTP_%d" % response.status)
-                receipt = json.loads(response.read())
-                if receipt.get("ok") is not True or receipt.get("bytes") != len(data):
-                    raise ValueError("bad_receipt")
-                sent += len(data)
-    finally:
-        connection.close()
-    if sent != path.stat().st_size or not sent:
-        raise ValueError("incomplete")
-    return sent
+def fetch(option, directory, filename):
+    url = option["url"]
+    if not url.startswith("https://"):
+        raise ValueError("invalid_media_url")
+    proc = subprocess.run([
+        "aria2c", "--no-conf", "--max-tries=1", "--timeout=25", "--connect-timeout=10",
+        "-x16", "-s16", "-k1M", "--file-allocation=none", "--user-agent=" + snap.UA,
+        "--referer=" + snap.REF["Referer"], "-d", directory, "-o", filename, "--", url
+    ], capture_output=True, timeout=150)
+    if proc.returncode:
+        for status in ("429", "403", "503"):
+            if ("status=" + status).encode() in proc.stdout + proc.stderr:
+                raise ValueError("HTTP_" + status)
+        raise ValueError("aria2_" + str(proc.returncode))
+    return str(Path(directory) / filename)
 
 
 def check(number):
@@ -42,24 +37,25 @@ def check(number):
         video, name = ROWS[number - 1].split("\t")
         if not re.fullmatch(r"[\w-]{11}", video) or not name.endswith(".mp4"):
             raise ValueError("bad_row")
-        stage = "download"
+        stage = "snapyt"
+        options = snap.opts("https://www.youtube.com/watch?v=" + video)
+        picture, audio, combined = snap.pick(options)
+        if not options:
+            raise ValueError("no_options")
+        if not picture or snap.res_of(picture["label"]) != 720:
+            raise ValueError("no_720p")
+        if not (audio or combined):
+            raise ValueError("no_audio")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "video.mp4"
-            proc = subprocess.run([
-                "yt-dlp", "--ignore-config", "--no-playlist", "--no-progress",
-                "--no-warnings", "--retries", "0", "--fragment-retries", "0",
-                "--abort-on-unavailable-fragments", "--socket-timeout", "20",
-                "-f", "bv[height=720][vcodec^=avc1]+ba[ext=m4a]/b[height=720][ext=mp4]",
-                "--merge-output-format", "mp4", "-o", str(path),
-                "https://www.youtube.com/watch?v=" + video
-            ], capture_output=True, text=True, timeout=180)
-            if proc.returncode:
-                for reason in ("not a bot", "HTTP Error 429", "HTTP Error 403",
-                               "Requested format is not available", "Video unavailable",
-                               "Private video", "Sign in", "timed out"):
-                    if reason.lower() in proc.stderr.lower():
-                        raise ValueError(reason)
-                raise ValueError("download_rc_%d" % proc.returncode)
+            stage = "video"
+            source = fetch(picture, directory, "v.mp4")
+            stage = "audio"
+            sound = fetch(audio or combined, directory, "a.mp4")
+            stage = "mux"
+            subprocess.run(["ffmpeg", "-v", "error", "-i", source, "-i", sound,
+                            "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", str(path)],
+                           capture_output=True, check=True, timeout=60)
             result["download_s"] = round(time.monotonic() - start, 2)
             stage = "quality"
             streams = json.loads(subprocess.check_output([
@@ -72,11 +68,10 @@ def check(number):
             for field, threshold in (("start_time", 0.1), ("duration", 0.25)):
                 if abs(float(picture[field]) - float(sound[field])) > threshold:
                     raise ValueError("mismatch_" + field)
-            stage = "transfer"
-            tick = time.monotonic()
-            result["bytes"] = transfer(path)
-            result["transfer_s"] = round(time.monotonic() - tick, 2)
-            stage = "received"
+            result["bytes"] = path.stat().st_size
+            stage = "verified"
+    except urllib.error.HTTPError as error:
+        result["error"] = "HTTP_" + str(error.code)
     except Exception as error:
         result["error"] = str(error)[:80] if type(error) is ValueError else type(error).__name__
     result["stage"] = stage
@@ -91,11 +86,11 @@ def run_sample():
         for start in range(0, len(SAMPLE), 4):
             group = list(pool.map(check, SAMPLE[start:start + 4]))
             results.extend(group)
-            if any(item.get("error") in {"not a bot", "Sign in", "HTTP Error 429"} for item in group):
-                print("::error::YouTube requires confirmation or has limited requests. Sample paused.")
+            if any(item.get("error") in {"HTTP_403", "HTTP_429", "HTTP_503"} for item in group):
+                print("::error::SnapYT or media host refused the request. Sample stopped.")
                 break
-    received = sum(item["stage"] == "received" for item in results)
-    print("RECEIVED", received, "FAILED", len(results) - received, "UNTESTED", SAMPLE[len(results):])
+    received = sum(item["stage"] == "verified" for item in results)
+    print("VERIFIED", received, "FAILED", len(results) - received, "UNTESTED", SAMPLE[len(results):])
     return received == len(SAMPLE)
 
 
