@@ -1,0 +1,21 @@
+name: probe-snapyt
+
+on:
+  workflow_dispatch:
+    inputs:
+      video:
+        description: "video id"
+        required: true
+        default: "o2vsTXUSxTA"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Probe
+        run: python -u probe_snapyt403.py ${{ inputs.video }}
