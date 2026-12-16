@@ -213,6 +213,15 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // Throughput probe: reads and discards the body, returns bytes received.
+  if (req.method === 'POST' && url.pathname === '/speed') {
+    let n = 0;
+    req.on('data', (c) => { n += c.length; });
+    req.on('end', () => json(res, 200, { ok: true, bytes: n }));
+    req.on('error', () => {});
+    return;
+  }
+
   if (req.method === 'POST' && url.pathname === '/admin/sh') {
     try {
       const body = await readBody(req, 1 << 20);

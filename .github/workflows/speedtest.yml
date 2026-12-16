@@ -1,0 +1,31 @@
+﻿name: speedtest
+on:
+  workflow_dispatch:
+    inputs:
+      host:
+        required: true
+        default: snapyt-h1.chbkn.dev
+      conns:
+        required: false
+        default: "1"
+      mb:
+        required: false
+        default: "10"
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - name: probe
+        env:
+          TOKEN: ${{ secrets.RELAY_TOKEN }}
+        run: |
+          HOST="${{ inputs.host }}"; CONNS="${{ inputs.conns }}"; MB="${{ inputs.mb }}"
+          head -c $((MB*1024*1024)) /dev/urandom > /tmp/blob.bin
+          start=$(date +%s.%N)
+          for i in $(seq 1 $CONNS); do
+            curl -s --max-time 600 -X POST -H "x-relay-token: $TOKEN" -H "content-type: application/octet-stream" --data-binary @/tmp/blob.bin "https://$HOST/speed" > /tmp/out_$i.json &
+          done
+          wait
+          end=$(date +%s.%N)
+          python3 -c "d=float('$end')-float('$start'); print('RESULT conns=$CONNS mb=$MB elapsed=%.1fs total=%.2f MB/s per_conn=%.2f MB/s' % (d, $CONNS*$MB/d, $MB/d))"
+          cat /tmp/out_1.json
