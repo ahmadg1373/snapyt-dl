@@ -82,11 +82,22 @@ def check(number):
     result["stage"] = stage
     result["elapsed"] = round(time.monotonic() - start, 2)
     print("SAMPLE " + json.dumps(result), flush=True)
-    return stage == "received"
+    return result
+
+
+def run_sample():
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for start in range(0, len(SAMPLE), 4):
+            group = list(pool.map(check, SAMPLE[start:start + 4]))
+            results.extend(group)
+            if any(item.get("error") in {"not a bot", "Sign in", "HTTP Error 429"} for item in group):
+                print("::error::YouTube requires confirmation or has limited requests. Sample paused.")
+                break
+    received = sum(item["stage"] == "received" for item in results)
+    print("RECEIVED", received, "FAILED", len(results) - received, "UNTESTED", SAMPLE[len(results):])
+    return received == len(SAMPLE)
 
 
 if __name__ == "__main__":
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(check, SAMPLE))
-    print("RECEIVED", sum(results), "of", len(results))
-    raise SystemExit(int(not all(results)))
+    raise SystemExit(int(not run_sample()))
