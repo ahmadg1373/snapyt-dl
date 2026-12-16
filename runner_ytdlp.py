@@ -123,7 +123,13 @@ def build(vid, name, wdir, jw):
         err = (r.stderr or "")
         transient = ("Video unavailable" in err or "not a bot" in err
                      or "confirm you" in err or "HTTP Error 429" in err
-                     or "Too Many Requests" in err or "timed out" in err.lower())
+                     or "Too Many Requests" in err or "timed out" in err.lower()
+                     or "Failed to extract any player response" in err
+                     or "This content isn't available" in err
+                     or "This video is unavailable" in err
+                     or "Please sign in" in err
+                     or "HTTP Error 403" in err
+                     or "Unable to download API page" in err)
         msg = "yt-dlp failed rc=%d %.0fs %s" % (r.returncode, time.time() - t0, err[-800:])
         jw(msg)
         log("DLERR %s att=%d :: %s" % (name, att + 1, msg.replace("\n", " | ")[:400]))
