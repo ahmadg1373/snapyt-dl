@@ -25,6 +25,7 @@ import subprocess
 import urllib.parse
 import urllib.request
 import urllib.error
+import http.client
 from concurrent.futures import ThreadPoolExecutor
 
 TAG = os.environ.get("TAG", "run")
@@ -151,6 +152,14 @@ def relay_put(path, name):
     if not RELAY_URL or not RELAY_TOKEN:
         raise RuntimeError("RELAY_URL/RELAY_TOKEN missing")
     size = os.path.getsize(path)
+    u = urllib.parse.urlsplit(RELAY_URL)
+    req_path = u.path or "/relay"
+
+    def new_conn():
+        if u.scheme == "https":
+            return http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=RELAY_TIMEOUT)
+        return http.client.HTTPConnection(u.hostname, u.port or 80, timeout=RELAY_TIMEOUT)
+
     hdrs_base = {
         "x-relay-token": RELAY_TOKEN,
         "x-name": urllib.parse.quote(name, safe=""),
@@ -160,8 +169,21 @@ def relay_put(path, name):
     # Chunked + resumable upload: each request carries x-offset/x-total. If the
     # link drops mid-chunk the relay answers 409 with its true offset and we
     # continue from there instead of restarting the whole file.
+    # One persistent TLS connection is reused across chunks so TCP keeps its
+    # window grown; a fresh connection per chunk throttles badly on this path.
     offset = 0
     attempts = 0
+    conn = None
+
+    def drop_conn():
+        nonlocal conn
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conn = None
+
     with open(path, "rb") as fh:
         while offset < size:
             chunk_len = min(RELAY_CHUNK, size - offset)
@@ -171,28 +193,33 @@ def relay_put(path, name):
             hdrs["x-offset"] = str(offset)
             hdrs["x-total"] = str(size)
             hdrs["content-length"] = str(len(data))
-            req = urllib.request.Request(RELAY_URL, data=data, headers=hdrs, method="POST")
+            hdrs["connection"] = "keep-alive"
             try:
-                r = urllib.request.urlopen(req, timeout=RELAY_TIMEOUT)
-                body = r.read().decode("utf-8", "ignore")
-                j = json.loads(body)
-            except urllib.error.HTTPError as he:
-                txt = he.read().decode("utf-8", "ignore")
+                if conn is None:
+                    conn = new_conn()
+                conn.request("POST", req_path, body=data, headers=hdrs)
+                resp = conn.getresponse()
+                code = resp.status
+                body = resp.read().decode("utf-8", "ignore")
+                if resp.will_close:
+                    drop_conn()
                 try:
-                    j = json.loads(txt)
+                    j = json.loads(body)
                 except Exception:
                     j = {}
-                if he.code == 409 and "offset" in j:
+                if code == 409 and "offset" in j:
                     offset = int(j["offset"])
                     continue
-                attempts += 1
-                if attempts > 60:
-                    raise RuntimeError("relay %d %s" % (he.code, txt[:200]))
-                if "offset" in j:
-                    offset = int(j["offset"])
-                time.sleep(min(10, 1 + attempts))
-                continue
+                if code != 200:
+                    attempts += 1
+                    if attempts > 60:
+                        raise RuntimeError("relay %d %s" % (code, body[:200]))
+                    if "offset" in j:
+                        offset = int(j["offset"])
+                    time.sleep(min(10, 1 + attempts))
+                    continue
             except Exception as e:
+                drop_conn()
                 attempts += 1
                 if attempts > 60:
                     raise RuntimeError(str(e)[:200])
@@ -211,7 +238,9 @@ def relay_put(path, name):
                 continue
             if int(j.get("size", -1)) != size:
                 raise RuntimeError("relay size mismatch %s vs %d" % (j.get("size"), size))
+            drop_conn()
             return size
+    drop_conn()
     return size
 
 
