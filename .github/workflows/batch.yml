@@ -30,6 +30,10 @@ on:
         description: "Chunk size in MB"
         required: false
         default: "4"
+      upchunk_mb:
+        description: "Upload chunk size in MB (resumable relay upload)"
+        required: false
+        default: "1"
       deadline:
         description: "Per-item deadline seconds"
         required: false
@@ -86,6 +90,7 @@ jobs:
           VNW: ${{ inputs.vnw }}
           ANW: "2"
           CHUNK_MB: ${{ inputs.chunk_mb }}
+          UPCHUNK_MB: ${{ inputs.upchunk_mb }}
           DEADLINE: ${{ inputs.deadline }}
           FTP_DIR: ${{ inputs.ftp_dir }}
           LIMIT_N: ${{ inputs.limit_n }}

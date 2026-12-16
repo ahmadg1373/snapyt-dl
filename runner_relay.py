@@ -45,6 +45,8 @@ SHARDS = max(1, int(os.environ.get("SHARDS", "1")))
 RELAY_URL = os.environ.get("RELAY_URL", "")
 RELAY_TOKEN = os.environ.get("RELAY_TOKEN", "")
 RELAY_TIMEOUT = int(os.environ.get("RELAY_TIMEOUT", "3600"))
+UPCHUNK = int(os.environ.get("UPCHUNK_MB", "1")) * 1024 * 1024
+UP_TRIES = int(os.environ.get("UP_TRIES", "15"))
 FTP_DIR = os.environ.get("FTP_DIR", "wrestling-ftp/UWW")
 
 LIMIT_N = int(os.environ.get("LIMIT_N", "6"))
@@ -414,33 +416,61 @@ def build_ytdlp(vid, name, wdir, jw, proxy=""):
     return (out, "yt-dlp", dur)
 
 
-def relay_put(path, name):
-    if not RELAY_URL or not RELAY_TOKEN:
-        raise RuntimeError("RELAY_URL/RELAY_TOKEN missing")
-    size = os.path.getsize(path)
+def _relay_post(data, name, offset, total, timeout):
     hdrs = {
         "x-relay-token": RELAY_TOKEN,
         "x-name": urllib.parse.quote(name, safe=""),
         "x-dir": FTP_DIR,
         "content-type": "application/octet-stream",
-        "content-length": str(size),
+        "content-length": str(len(data)),
+        "x-offset": str(offset),
+        "x-total": str(total),
     }
-    with open(path, "rb") as fh:
-        req = urllib.request.Request(RELAY_URL, data=fh, headers=hdrs, method="POST")
-        try:
-            r = urllib.request.urlopen(req, timeout=RELAY_TIMEOUT)
-            body = r.read().decode("utf-8", "ignore")
-        except urllib.error.HTTPError as he:
-            raise RuntimeError("relay %d %s" % (he.code, he.read().decode("utf-8", "ignore")[:200]))
+    req = urllib.request.Request(RELAY_URL, data=data, headers=hdrs, method="POST")
     try:
-        j = json.loads(body)
-    except Exception:
-        raise RuntimeError("relay bad json " + body[:200])
-    if not j.get("ok"):
-        raise RuntimeError("relay rejected " + str(j.get("err"))[:200])
-    if int(j.get("size", -1)) != size:
-        raise RuntimeError("relay size mismatch %s vs %d" % (j.get("size"), size))
-    return size
+        r = urllib.request.urlopen(req, timeout=timeout)
+        return r.status, r.read().decode("utf-8", "ignore")
+    except urllib.error.HTTPError as he:
+        return he.code, he.read().decode("utf-8", "ignore")
+
+
+def relay_put(path, name):
+    """Resumable chunked upload: short requests survive gateway timeouts."""
+    if not RELAY_URL or not RELAY_TOKEN:
+        raise RuntimeError("RELAY_URL/RELAY_TOKEN missing")
+    size = os.path.getsize(path)
+    offset = 0
+    fails = 0
+    with open(path, "rb") as fh:
+        while offset < size:
+            fh.seek(offset)
+            data = fh.read(min(UPCHUNK, size - offset))
+            try:
+                code, body = _relay_post(data, name, offset, size, 300)
+            except Exception as e:
+                code, body = 0, str(e)[:200]
+            try:
+                j = json.loads(body)
+            except Exception:
+                j = {}
+            if code == 200 and j.get("ok"):
+                if j.get("partial"):
+                    offset = int(j.get("offset", offset + len(data)))
+                    fails = 0
+                    continue
+                if int(j.get("size", -1)) != size:
+                    raise RuntimeError("relay size mismatch %s vs %d" % (j.get("size"), size))
+                return size
+            if code == 409 and isinstance(j.get("offset"), int):
+                offset = j["offset"]
+                fails = 0
+                continue
+            fails += 1
+            if fails >= UP_TRIES:
+                raise RuntimeError("relay upload failed after %d tries: %s %s" % (
+                    fails, code, body[:200]))
+            time.sleep(min(2 + fails, 15))
+    raise RuntimeError("relay upload ended without confirmation")
 
 
 def job(pair):
