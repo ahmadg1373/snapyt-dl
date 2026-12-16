@@ -42,6 +42,7 @@ DEADLINE = int(os.environ.get("DEADLINE", "1800"))
 RELAY_URL = os.environ.get("RELAY_URL", "")
 RELAY_TOKEN = os.environ.get("RELAY_TOKEN", "")
 RELAY_TIMEOUT = int(os.environ.get("RELAY_TIMEOUT", "3600"))
+RELAY_CHUNK = int(os.environ.get("RELAY_CHUNK_MB", "8")) * 1024 * 1024
 FTP_DIR = os.environ.get("FTP_DIR", "wrestling-ftp/UWW")
 
 UPLOG = os.path.join(OUTDIR, "%s_done.tsv" % TAG)
@@ -150,25 +151,67 @@ def relay_put(path, name):
     if not RELAY_URL or not RELAY_TOKEN:
         raise RuntimeError("RELAY_URL/RELAY_TOKEN missing")
     size = os.path.getsize(path)
-    hdrs = {
+    hdrs_base = {
         "x-relay-token": RELAY_TOKEN,
         "x-name": urllib.parse.quote(name, safe=""),
         "x-dir": FTP_DIR,
         "content-type": "application/octet-stream",
-        "content-length": str(size),
     }
+    # Chunked + resumable upload: each request carries x-offset/x-total. If the
+    # link drops mid-chunk the relay answers 409 with its true offset and we
+    # continue from there instead of restarting the whole file.
+    offset = 0
+    attempts = 0
     with open(path, "rb") as fh:
-        req = urllib.request.Request(RELAY_URL, data=fh, headers=hdrs, method="POST")
-        try:
-            r = urllib.request.urlopen(req, timeout=RELAY_TIMEOUT)
-            body = r.read().decode("utf-8", "ignore")
-        except urllib.error.HTTPError as he:
-            raise RuntimeError("relay %d %s" % (he.code, he.read().decode("utf-8", "ignore")[:200]))
-    j = json.loads(body)
-    if not j.get("ok"):
-        raise RuntimeError("relay rejected " + str(j.get("err"))[:200])
-    if int(j.get("size", -1)) != size:
-        raise RuntimeError("relay size mismatch %s vs %d" % (j.get("size"), size))
+        while offset < size:
+            chunk_len = min(RELAY_CHUNK, size - offset)
+            fh.seek(offset)
+            data = fh.read(chunk_len)
+            hdrs = dict(hdrs_base)
+            hdrs["x-offset"] = str(offset)
+            hdrs["x-total"] = str(size)
+            hdrs["content-length"] = str(len(data))
+            req = urllib.request.Request(RELAY_URL, data=data, headers=hdrs, method="POST")
+            try:
+                r = urllib.request.urlopen(req, timeout=RELAY_TIMEOUT)
+                body = r.read().decode("utf-8", "ignore")
+                j = json.loads(body)
+            except urllib.error.HTTPError as he:
+                txt = he.read().decode("utf-8", "ignore")
+                try:
+                    j = json.loads(txt)
+                except Exception:
+                    j = {}
+                if he.code == 409 and "offset" in j:
+                    offset = int(j["offset"])
+                    continue
+                attempts += 1
+                if attempts > 60:
+                    raise RuntimeError("relay %d %s" % (he.code, txt[:200]))
+                if "offset" in j:
+                    offset = int(j["offset"])
+                time.sleep(min(10, 1 + attempts))
+                continue
+            except Exception as e:
+                attempts += 1
+                if attempts > 60:
+                    raise RuntimeError(str(e)[:200])
+                time.sleep(min(10, 1 + attempts))
+                continue
+            if not j.get("ok"):
+                attempts += 1
+                if attempts > 60:
+                    raise RuntimeError("relay rejected " + str(j.get("err"))[:200])
+                if "offset" in j:
+                    offset = int(j["offset"])
+                time.sleep(2)
+                continue
+            if j.get("partial"):
+                offset = int(j.get("offset", offset + len(data)))
+                continue
+            if int(j.get("size", -1)) != size:
+                raise RuntimeError("relay size mismatch %s vs %d" % (j.get("size"), size))
+            return size
     return size
 
 

@@ -235,11 +235,40 @@ const server = http.createServer(async (req, res) => {
     const dir = safeDir(req.headers['x-dir']);
     if (!dir) { json(res, 400, { ok: false, err: 'bad dir' }); req.resume(); return; }
 
-    const tmp = path.join(TMPDIR, crypto.randomBytes(8).toString('hex') + '.bin');
+    // Optional resumable mode: client sends x-offset + x-total and uploads the
+    // file in chunks. Partial bytes are kept in a deterministic .part file so a
+    // dropped connection resumes instead of restarting from zero.
+    const partPath = path.join(TMPDIR, 'part-' +
+      crypto.createHash('sha1').update(dir + '/' + name).digest('hex') + '.part');
+    const offHdr = req.headers['x-offset'];
+    const totHdr = req.headers['x-total'];
+    const chunked = offHdr !== undefined && totHdr !== undefined;
+    let offset = 0;
+    let total = -1;
+    if (chunked) {
+      offset = parseInt(offHdr, 10);
+      total = parseInt(totHdr, 10);
+      if (!Number.isFinite(offset) || offset < 0 || !Number.isFinite(total) ||
+          total <= 0 || total > MAX_BYTES) {
+        json(res, 400, { ok: false, err: 'bad range' }); req.resume(); return;
+      }
+      let cur = 0;
+      try { cur = fs.statSync(partPath).size; } catch (e) { cur = 0; }
+      if (offset !== cur) {
+        json(res, 409, { ok: false, err: 'offset', offset: cur });
+        req.resume();
+        return;
+      }
+    }
+
+    const tmp = chunked ? partPath : path.join(TMPDIR, crypto.randomBytes(8).toString('hex') + '.bin');
     let bytes = 0;
-    const ws = fs.createWriteStream(tmp);
+    const ws = chunked ? fs.createWriteStream(partPath, { flags: 'a' }) : fs.createWriteStream(tmp);
     let aborted = false;
-    const dropTmp = () => { try { fs.unlinkSync(tmp); } catch (e) {} };
+    const dropTmp = () => {
+      if (chunked) return; // keep partial data so the next attempt resumes
+      try { fs.unlinkSync(tmp); } catch (e) {}
+    };
     // A dead client connection can stall without ever closing. Drop it after
     // 3 minutes of silence so the socket and temp file do not leak.
     let stallTimer = null;
@@ -256,7 +285,8 @@ const server = http.createServer(async (req, res) => {
     req.on('data', (c) => {
       bytes += c.length;
       armStall();
-      if (bytes > MAX_BYTES) { aborted = true; req.destroy(); }
+      const cap = chunked ? total : MAX_BYTES;
+      if (offset + bytes > cap) { aborted = true; req.destroy(); }
     });
     // A client (or the proxy in front of us) can drop the connection mid-body.
     // Without this the partial temp file would leak and slowly fill the disk.
@@ -269,8 +299,33 @@ const server = http.createServer(async (req, res) => {
     ws.on('finish', async () => {
       if (stallTimer) clearTimeout(stallTimer);
       if (aborted) {
-        try { fs.unlinkSync(tmp); } catch (e) {}
+        if (!chunked) { try { fs.unlinkSync(tmp); } catch (e) {} }
         json(res, 413, { ok: false, err: 'too large' });
+        return;
+      }
+      if (chunked) {
+        const newSize = offset + bytes;
+        if (newSize < total) {
+          json(res, 200, { ok: true, partial: true, offset: newSize, total });
+          return;
+        }
+        if (newSize > total) {
+          try { fs.unlinkSync(partPath); } catch (e) {}
+          json(res, 400, { ok: false, err: 'overflow', offset: 0 });
+          return;
+        }
+        try {
+          const size = await enqueue(() => put(name, partPath, total, dir));
+          stats.done++; stats.bytes += size;
+          log('RELAY-OK ' + dir + '/' + name + ' ' + size);
+          json(res, 200, { ok: true, name, size, dir, offset: total });
+        } catch (e) {
+          stats.fail++; stats.lastFail = name + ': ' + String(e.message || e).slice(0, 200);
+          log('RELAY-FAIL ' + name + ' ' + String(e.message || e));
+          json(res, 500, { ok: false, name, err: String(e.message || e).slice(0, 300), offset: 0 });
+        } finally {
+          try { fs.unlinkSync(partPath); } catch (e) {}
+        }
         return;
       }
       try {
@@ -291,6 +346,20 @@ const server = http.createServer(async (req, res) => {
 
   json(res, 404, { ok: false, err: 'not found' });
 });
+
+// Sweep abandoned .part files so resumable uploads cannot fill the disk.
+function sweepParts() {
+  try {
+    const cutoff = Date.now() - 3 * 3600 * 1000;
+    for (const f of fs.readdirSync(TMPDIR)) {
+      if (!f.startsWith('part-') || !f.endsWith('.part')) continue;
+      const p = path.join(TMPDIR, f);
+      try { if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p); } catch (e) {}
+    }
+  } catch (e) {}
+}
+sweepParts();
+setInterval(sweepParts, 30 * 60 * 1000).unref();
 
 // Large uploads can sit in the queue for many minutes; never let Node abort them.
 server.requestTimeout = 0;
