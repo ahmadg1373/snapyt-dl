@@ -513,7 +513,7 @@ def job(pair):
         jw("snapyt attempt %d failed" % att)
         time.sleep(4)
 
-    if not info:
+    if not info and os.environ.get("YTDLP_FALLBACK") == "1":
         jw("fallback: yt-dlp")
         try:
             info = build_ytdlp(vid, name, wdir, jw, PROXY)
