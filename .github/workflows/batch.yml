@@ -10,6 +10,14 @@ on:
         description: "Relay host (e.g. snapyt-w2.chbkn.dev)"
         required: true
         default: "snapyt-w2.chbkn.dev"
+      relay_url:
+        description: "Full relay URL override (e.g. http://185.246.131.4:8080/relay)"
+        required: false
+        default: ""
+      ls_url:
+        description: "Optional /ls URL for skip list (e.g. https://snapyt-h2.chbkn.dev/ls)"
+        required: false
+        default: ""
       shards_json:
         description: "JSON array of shard indexes, e.g. [0,1,2]"
         required: false
@@ -81,7 +89,8 @@ jobs:
 
       - name: Download and relay
         env:
-          RELAY_URL: https://${{ inputs.relay_host }}/relay
+          RELAY_URL: ${{ inputs.relay_url != '' && inputs.relay_url || format('https://{0}/relay', inputs.relay_host) }}
+          LS_URL: ${{ inputs.ls_url }}
           RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
           PROXY: ${{ secrets.YTDLP_PROXY }}
           TAG: ${{ inputs.batch }}-${{ matrix.shard }}
@@ -104,7 +113,8 @@ jobs:
         run: |
           python - <<'PY'
           import os, json, urllib.request
-          url = os.environ['RELAY_URL'].replace('/relay', '/ls') + '?token=' + os.environ['RELAY_TOKEN'] + '&dir=' + os.environ.get('FTP_DIR','')
+          base = os.environ.get('LS_URL') or os.environ['RELAY_URL'].replace('/relay', '/ls')
+          url = base + '?token=' + os.environ['RELAY_TOKEN'] + '&dir=' + os.environ.get('FTP_DIR','')
           try:
               d = json.load(urllib.request.urlopen(url, timeout=300))
               names = list(d.get('names', {}).keys())
