@@ -1,0 +1,31 @@
+﻿name: bgspeed
+on:
+  workflow_dispatch:
+    inputs:
+      mb:
+        required: false
+        default: "50"
+      conns:
+        required: false
+        default: "1"
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - name: probe
+        env:
+          MB: ${{ inputs.mb }}
+          CONNS: ${{ inputs.conns }}
+        run: |
+          set -euo pipefail
+          head -c $((MB*1024*1024)) /dev/urandom > /tmp/blob.bin
+          start=$(date +%s.%N)
+          workers=()
+          for i in $(seq 1 $CONNS); do
+            curl -fsS --max-time 900 -X POST -H "content-type: application/octet-stream" --data-binary @/tmp/blob.bin "http://185.246.131.4:8080/speed" > /tmp/out_$i.json &
+            workers+=("$!")
+          done
+          for w in "${workers[@]}"; do wait "$w"; done
+          end=$(date +%s.%N)
+          python3 -c "d=float('$end')-float('$start'); print('RESULT conns=$CONNS mb=$MB elapsed=%.1fs total=%.2f MB/s per_conn=%.2f MB/s' % (d, $CONNS*$MB/d, $MB/d))"
+          cat /tmp/out_1.json
