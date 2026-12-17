@@ -1,0 +1,21 @@
+﻿name: cfspeed
+on:
+  workflow_dispatch:
+    inputs:
+      mb:
+        required: false
+        default: "20"
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - name: upload to cloudflare speed
+        env:
+          MB: ${{ inputs.mb }}
+        run: |
+          set -euo pipefail
+          head -c $((MB*1024*1024)) /dev/urandom > /tmp/blob.bin
+          start=$(date +%s.%N)
+          curl -fsS --max-time 300 -X POST --data-binary @/tmp/blob.bin "https://speed.cloudflare.com/__up" -o /tmp/out.txt
+          end=$(date +%s.%N)
+          python3 -c "d=float('$end')-float('$start'); print('CFUP mb=$MB elapsed=%.1fs speed=%.2f MB/s' % (d, $MB/d))"
