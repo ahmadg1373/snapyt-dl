@@ -1,0 +1,27 @@
+﻿name: cfrelay
+on:
+  workflow_dispatch:
+    inputs:
+      mb:
+        required: false
+        default: "100"
+      path:
+        required: false
+        default: "/h1/speed"
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - name: upload via cloudflare worker
+        env:
+          MB: ${{ inputs.mb }}
+          PATHX: ${{ inputs.path }}
+          TOKEN: ${{ secrets.RELAY_TOKEN }}
+        run: |
+          set -euo pipefail
+          head -c $((MB*1024*1024)) /dev/urandom > /tmp/blob.bin
+          start=$(date +%s.%N)
+          curl -fsS --max-time 600 -X POST -H "x-relay-token: $TOKEN" -H "content-type: application/octet-stream" --data-binary @/tmp/blob.bin "https://snapyt-relay-cf.utubep2021.workers.dev$PATHX" -o /tmp/out.json
+          end=$(date +%s.%N)
+          cat /tmp/out.json; echo
+          python3 -c "d=float('$end')-float('$start'); print('CFRELAY mb=$MB elapsed=%.1fs speed=%.2f MB/s' % (d, $MB/d))"
