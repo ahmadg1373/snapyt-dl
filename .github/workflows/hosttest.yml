@@ -1,0 +1,22 @@
+﻿name: hosttest
+on:
+  workflow_dispatch:
+    inputs:
+      mb:
+        required: false
+        default: "50"
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - name: upload to catbox
+        env:
+          MB: ${{ inputs.mb }}
+        run: |
+          set -euo pipefail
+          head -c $((MB*1024*1024)) /dev/urandom > /tmp/blob.bin
+          start=$(date +%s.%N)
+          url=$(curl -fsS --max-time 300 -F "reqtype=fileupload" -F "fileToUpload=@/tmp/blob.bin" https://catbox.moe/user/api.php)
+          end=$(date +%s.%N)
+          echo "CATBOX_URL=$url"
+          python3 -c "d=float('$end')-float('$start'); print('CATBOXUP mb=$MB elapsed=%.1fs speed=%.2f MB/s' % (d, $MB/d))"
