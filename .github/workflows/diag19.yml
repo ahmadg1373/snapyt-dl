@@ -1,0 +1,66 @@
+﻿name: diag19
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg curl >/dev/null
+          python -m pip install -q --upgrade yt-dlp
+          yt-dlp --version
+      - name: Diag
+        env:
+          RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
+          COOKIES_B64: ${{ secrets.COOKIES_B64 }}
+        run: |
+          python - <<'PY'
+          import os, base64
+          b = os.environ.get("COOKIES_B64", "")
+          print("cookies_b64_len", len(b))
+          if b:
+              open("/tmp/cookies.txt", "wb").write(base64.b64decode(b))
+              print("cookies_bytes", os.path.getsize("/tmp/cookies.txt"))
+          PY
+          echo "--- curl youtube ---"
+          curl -s -o /dev/null -w "yt=%{http_code} t=%{time_total}\n" --max-time 15 https://www.youtube.com/ || true
+          curl -s -o /dev/null -w "gv=%{http_code} t=%{time_total}\n" --max-time 15 https://redirector.googlevideo.com/ || true
+          echo "--- snapyt fresh flow ---"
+          python - <<'PY'
+          import re, json, urllib.request, urllib.parse, urllib.error
+          BASE = "https://www.snapyt.app"
+          UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+          def req(url, data=None, hdr=None, timeout=40):
+              h = {"User-Agent": UA}
+              if hdr: h.update(hdr)
+              try:
+                  r = urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=timeout)
+                  return r.status, r.read().decode("utf-8", "ignore")
+              except urllib.error.HTTPError as he:
+                  return he.code, he.read().decode("utf-8", "ignore")
+              except Exception as e:
+                  return -1, repr(e)
+          st, home = req(BASE + "/")
+          m = re.search(r'VD_NONCE\s*=\s*"([^"]+)"', home)
+          print("home", st, len(home), "nonce", bool(m))
+          nonce = m.group(1) if m else ""
+          for vid in ["5z5iRNAsdHQ", "MMgU8-utLWg", "Yo7SfOGMWYo"]:
+              body = urllib.parse.urlencode({"action": "process_video_url", "video_url": "https://www.youtube.com/watch?v=" + vid, "security": nonce}).encode()
+              st, resp = req(BASE + "/wp-admin/admin-ajax.php", data=body, hdr={"Content-Type": "application/x-www-form-urlencoded", "Referer": BASE + "/"})
+              print(vid, "ajax", st, resp[:200].replace("\n", " "))
+          PY
+          echo "--- yt-dlp no cookies ---"
+          yt-dlp --no-playlist --no-progress -f "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/b[height<=720]" --merge-output-format mp4 -o /tmp/t1.mp4 "https://www.youtube.com/watch?v=5z5iRNAsdHQ" 2>&1 | tail -8 || true
+          ls -la /tmp/t1.mp4 2>/dev/null || echo "no t1"
+          echo "--- yt-dlp with cookies ---"
+          yt-dlp --cookies /tmp/cookies.txt --no-playlist --no-progress -f "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/b[height<=720]" --merge-output-format mp4 -o /tmp/t2.mp4 "https://www.youtube.com/watch?v=5z5iRNAsdHQ" 2>&1 | tail -8 || true
+          ls -la /tmp/t2.mp4 2>/dev/null || echo "no t2"
