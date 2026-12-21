@@ -1,0 +1,65 @@
+﻿name: diag20
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg curl >/dev/null
+          python -m pip install -q --upgrade yt-dlp
+      - name: Diag
+        env:
+          RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
+        run: |
+          echo "=== availability of video19 ids ==="
+          for v in 5z5iRNAsdHQ gGKqRpacR7w J9rWBX-95dA nGgK6TZm0Hw 538UOIKJ1GQ _5ICtkrBeDY; do
+            out=$(yt-dlp --simulate --no-warnings --print "%(title)s|%(duration)s" "https://www.youtube.com/watch?v=$v" 2>&1 | tail -1)
+            echo "$v => ${out:0:110}"
+          done
+          echo "=== download speed test (b23 video, 720p) ==="
+          t0=$(date +%s.%N)
+          yt-dlp --no-playlist --no-progress -f "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/b[height<=720]" --merge-output-format mp4 -o /tmp/t3.mp4 "https://www.youtube.com/watch?v=o2vsTXUSxTA" 2>&1 | tail -3
+          t1=$(date +%s.%N)
+          ls -la /tmp/t3.mp4 2>/dev/null || echo "no t3"
+          python3 - <<'PY'
+          import os, time
+          p = "/tmp/t3.mp4"
+          if os.path.exists(p):
+              print("downloaded_bytes", os.path.getsize(p))
+          PY
+          echo "=== upload speed test to relay (20MB) ==="
+          python3 - <<'PY'
+          import os, time, urllib.request, json
+          token = os.environ["RELAY_TOKEN"]
+          size = 20 * 1024 * 1024
+          data = os.urandom(size)
+          url = "https://pool-s1.chbkn.dev/relay"
+          hdrs = {
+              "x-relay-token": token,
+              "x-name": "zz-speedtest-19.mp4",
+              "x-dir": "wrestling-ftp/AEW",
+              "content-type": "application/octet-stream",
+              "content-length": str(size),
+              "x-offset": "0",
+              "x-total": str(size),
+          }
+          t0 = time.time()
+          req = urllib.request.Request(url, data=data, headers=hdrs, method="POST")
+          try:
+              r = urllib.request.urlopen(req, timeout=600)
+              body = r.read().decode("utf-8", "ignore")
+              dt = time.time() - t0
+              print("upload_ok", r.status, body[:200], "secs=%.1f" % dt, "MBps=%.2f" % (size/1e6/dt))
+          except Exception as e:
+              print("upload_err", repr(e)[:200], "secs=%.1f" % (time.time()-t0))
+          PY
