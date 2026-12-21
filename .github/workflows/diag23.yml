@@ -1,0 +1,41 @@
+﻿name: diag23
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Snapyt stream probe from US
+        run: |
+          python3 - <<'PY'
+          import re, json, urllib.request, urllib.error, urllib.parse
+          BASE = "https://www.snapyt.app"
+          UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+          def get(u, rng=None, to=60):
+              h = {"User-Agent": UA, "Referer": BASE + "/video-preview/", "Accept": "*/*"}
+              if rng: h["Range"] = rng
+              return urllib.request.urlopen(urllib.request.Request(u, headers=h), timeout=to)
+          d = urllib.request.urlopen(urllib.request.Request(BASE + "/", headers={"User-Agent": UA, "Accept": "text/html"}), timeout=60).read().decode("utf-8", "ignore")
+          nonce = re.search(r'VD_NONCE\s*=\s*"([^"]+)"', d).group(1)
+          vid = "39SoeIs0uD4"
+          body = urllib.parse.urlencode({"action": "process_video_url", "video_url": "https://www.youtube.com/watch?v=" + vid, "security": nonce}).encode()
+          req = urllib.request.Request(BASE + "/wp-admin/admin-ajax.php", data=body, headers={"User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8", "Referer": BASE + "/", "Origin": BASE})
+          j = json.loads(urllib.request.urlopen(req, timeout=90).read().decode("utf-8", "ignore"))
+          red = j["data"]["redirect"]
+          p = urllib.request.urlopen(urllib.request.Request(red, headers={"User-Agent": UA, "Accept": "text/html"}), timeout=60).read().decode("utf-8", "ignore")
+          print("page_len", len(p), "ROUTES_REFUSED", "ROUTES_REFUSED = true" in p)
+          m = re.search(r'data-force="([^"]+)"', p)
+          u = m.group(1).replace("&amp;", "&")
+          for suffix in ["", "&stream=1", "&stream=1&px=auto"]:
+              try:
+                  r = get(u + suffix, "bytes=0-1023", 60)
+                  print("suffix", repr(suffix), "=>", r.status, r.headers.get("content-range"), r.headers.get("content-length"), r.headers.get("X-VD-Route"), r.read(40)[:40])
+              except urllib.error.HTTPError as he:
+                  print("suffix", repr(suffix), "=> HTTP", he.code, he.headers.get("X-VD-Fail"), he.headers.get("X-VD-Why"), he.read()[:80])
+              except Exception as e:
+                  print("suffix", repr(suffix), "=> EXC", repr(e)[:120])
+          PY
