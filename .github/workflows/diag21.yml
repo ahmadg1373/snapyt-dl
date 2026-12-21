@@ -1,0 +1,130 @@
+﻿name: diag21
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg curl >/dev/null
+          python -m pip install -q --upgrade yt-dlp
+      - name: Proxy test
+        env:
+          RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
+          COOKIES_B64: ${{ secrets.COOKIES_B64 }}
+        run: |
+          python - <<'PY'
+          import os, base64, time, urllib.request, concurrent.futures as cf, subprocess
+
+          # ---- 1) chunked upload speed test (20 x 1MB) ----
+          token = os.environ["RELAY_TOKEN"]
+          size = 20 * 1024 * 1024
+          chunk = 1024 * 1024
+          data = os.urandom(size)
+          url = "https://pool-s1.chbkn.dev/relay"
+          t0 = time.time()
+          off = 0
+          ok = True
+          while off < size:
+              part = data[off:off+chunk]
+              hdrs = {"x-relay-token": token, "x-name": "zz-speedtest-19.mp4",
+                      "x-dir": "wrestling-ftp/AEW", "content-type": "application/octet-stream",
+                      "content-length": str(len(part)), "x-offset": str(off), "x-total": str(size)}
+              try:
+                  r = urllib.request.urlopen(urllib.request.Request(url, data=part, headers=hdrs, method="POST"), timeout=300)
+                  r.read()
+              except Exception as e:
+                  print("chunk_fail", off, repr(e)[:120]); ok = False; break
+              off += len(part)
+          dt = time.time() - t0
+          print("CHUNKUP ok=%s bytes=%d secs=%.1f MBps=%.2f" % (ok, off, dt, off/1e6/dt if dt else 0))
+
+          # ---- 2) proxy test ----
+          lists = [
+              ("http", "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt"),
+              ("socks5", "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt"),
+              ("http", "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt"),
+              ("socks5", "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt"),
+          ]
+          seen = set(); cands = []
+          for scheme, u in lists:
+              try:
+                  txt = urllib.request.urlopen(u, timeout=30).read().decode("utf-8", "ignore")
+              except Exception as e:
+                  print("list_fail", u, repr(e)[:80]); continue
+              for ln in txt.splitlines():
+                  ln = ln.strip()
+                  if not ln or ":" not in ln: continue
+                  host, _, port = ln.rpartition(":")
+                  if not host or not port.isdigit(): continue
+                  k = (scheme, host, int(port))
+                  if k in seen: continue
+                  seen.add(k); cands.append(k)
+          print("candidates", len(cands))
+
+          def test1(k):
+              scheme, host, port = k
+              px = ("http://%s:%d" % (host, port)) if scheme == "http" else ("socks5h://%s:%d" % (host, port))
+              try:
+                  r = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "8",
+                                      "-x", px, "https://www.youtube.com/"], capture_output=True, text=True, timeout=12)
+                  code = r.stdout.strip()
+                  if code in ("200", "301", "302"):
+                      return (k, px, code)
+              except Exception:
+                  pass
+              return None
+
+          good = []
+          with cf.ThreadPoolExecutor(max_workers=200) as ex:
+              for res in ex.map(test1, cands):
+                  if res:
+                      good.append(res)
+          print("reach_youtube", len(good))
+          for g in good[:40]:
+              print("  YT", g[1], g[2])
+
+          def country(px):
+              try:
+                  r = subprocess.run(["curl", "-s", "--max-time", "8", "-x", px, "https://ipinfo.io/country"], capture_output=True, text=True, timeout=12)
+                  return r.stdout.strip()[:2].upper()
+              except Exception:
+                  return ""
+
+          nonus = []
+          with cf.ThreadPoolExecutor(max_workers=60) as ex:
+              for g, cc in zip(good, ex.map(lambda g: country(g[1]), good)):
+                  if cc and cc != "US":
+                      nonus.append((g[1], cc))
+          print("non_us", len(nonus), nonus[:30])
+
+          # ---- 3) yt-dlp through non-US proxies on geo-blocked video ----
+          b64 = os.environ.get("COOKIES_B64", "")
+          if b64:
+              open("/tmp/cookies.txt", "wb").write(base64.b64decode(b64))
+          def try_dl(px, cc):
+              try:
+                  r = subprocess.run(["yt-dlp", "--proxy", px, "--cookies", "/tmp/cookies.txt", "--simulate",
+                                      "--no-warnings", "--print", "%(title)s|%(duration)s",
+                                      "https://www.youtube.com/watch?v=5z5iRNAsdHQ"], capture_output=True, text=True, timeout=90)
+                  out = (r.stdout or "").strip().splitlines()
+                  err = (r.stderr or "").strip().splitlines()
+                  return (px, cc, out[-1][:90] if out else ("ERR " + (err[-1][:110] if err else "?")))
+              except Exception as e:
+                  return (px, cc, "EXC " + repr(e)[:80])
+          if nonus:
+              with cf.ThreadPoolExecutor(max_workers=10) as ex:
+                  for r in ex.map(lambda t: try_dl(*t), nonus[:40]):
+                      print("DL", r[1], r[0], "=>", r[2])
+          else:
+              print("no non-US proxy candidates")
+          PY
