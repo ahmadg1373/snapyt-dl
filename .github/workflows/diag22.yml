@@ -1,0 +1,129 @@
+﻿name: diag22
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg curl >/dev/null
+          python -m pip install -q --upgrade yt-dlp
+      - name: Geo bypass tests
+        env:
+          COOKIES_B64: ${{ secrets.COOKIES_B64 }}
+        run: |
+          python - <<'PY'
+          import os, base64, subprocess, concurrent.futures as cf, urllib.request
+
+          b64 = os.environ.get("COOKIES_B64", "")
+          if b64:
+              open("/tmp/cookies.txt", "wb").write(base64.b64decode(b64))
+          VID = "https://www.youtube.com/watch?v=5z5iRNAsdHQ"
+
+          def run(args, timeout=120):
+              try:
+                  r = subprocess.run(["yt-dlp", "--cookies", "/tmp/cookies.txt", "--simulate",
+                                      "--no-warnings", "--print", "%(title)s|%(height)s|%(duration)s"] + args + [VID],
+                                     capture_output=True, text=True, timeout=timeout)
+                  out = (r.stdout or "").strip().splitlines()
+                  err = (r.stderr or "").strip().splitlines()
+                  return (out[-1][:120] if out else ("ERR " + (err[-1][:140] if err else "?")))
+              except Exception as e:
+                  return "EXC " + repr(e)[:100]
+
+          tests = [
+              ("plain", []),
+              ("xff-IR", ["--xff", "IR"]),
+              ("xff-DE", ["--xff", "DE"]),
+              ("geo-bypass-country-IR", ["--geo-bypass-country", "IR"]),
+              ("client-tv", ["--extractor-args", "youtube:player_client=tv"]),
+              ("client-web_embedded", ["--extractor-args", "youtube:player_client=web_embedded"]),
+              ("client-ios", ["--extractor-args", "youtube:player_client=ios"]),
+              ("client-android_vr", ["--extractor-args", "youtube:player_client=android_vr"]),
+              ("client-mweb", ["--extractor-args", "youtube:player_client=mweb"]),
+              ("xff-IR+tv", ["--xff", "IR", "--extractor-args", "youtube:player_client=tv"]),
+          ]
+          for name, args in tests:
+              print("%-24s => %s" % (name, run(args)))
+
+          # ---- proxies from allowed countries, list-formats ----
+          lists = [
+              "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
+              "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt",
+              "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
+              "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
+          ]
+          cands = []
+          seen = set()
+          for u in lists:
+              try:
+                  txt = urllib.request.urlopen(u, timeout=30).read().decode("utf-8", "ignore")
+              except Exception as e:
+                  print("list_fail", u, repr(e)[:80]); continue
+              for ln in txt.splitlines():
+                  ln = ln.strip()
+                  if ":" not in ln: continue
+                  h, _, p = ln.rpartition(":")
+                  if not h or not p.isdigit(): continue
+                  k = (h, int(p))
+                  if k in seen: continue
+                  seen.add(k); cands.append(k)
+          print("cands", len(cands))
+
+          def probe(k):
+              h, p = k
+              for px in ("http://%s:%d" % (h, p), "socks5h://%s:%d" % (h, p)):
+                  try:
+                      r = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "7",
+                                          "-x", px, "https://www.youtube.com/"], capture_output=True, text=True, timeout=10)
+                      if r.stdout.strip() in ("200", "301", "302"):
+                          return (px,)
+                  except Exception:
+                      pass
+              return None
+
+          good = []
+          with cf.ThreadPoolExecutor(max_workers=250) as ex:
+              for res in ex.map(probe, cands):
+                  if res: good.append(res[0])
+          print("reach_yt", len(good))
+
+          def cc(px):
+              try:
+                  r = subprocess.run(["curl", "-s", "--max-time", "7", "-x", px, "https://ipinfo.io/country"],
+                                     capture_output=True, text=True, timeout=10)
+                  return r.stdout.strip()[:2].upper()
+              except Exception:
+                  return ""
+
+          allowed = {"DE","NL","GB","CA","AU","FR","IR","TR","AE","SE","PL","RO","IT","ES","BR","IN","JP","KR","SG","AT","CH","BE","DK","NO","FI","CZ","HU","GR","PT","IE","NZ","ZA","MX","AR","CL","CO","PE","UA","RS","BG","HR","SK","SI","LT","LV","EE"}
+          with cf.ThreadPoolExecutor(max_workers=60) as ex:
+              ccs = list(ex.map(cc, good))
+          picked = [(px, c) for px, c in zip(good, ccs) if c in allowed]
+          print("picked", len(picked), picked[:40])
+
+          def try_px(t):
+              px, c = t
+              try:
+                  r = subprocess.run(["yt-dlp", "--proxy", px, "--cookies", "/tmp/cookies.txt", "--simulate",
+                                      "--no-warnings", "--print", "%(title)s|%(height)s|%(duration)s", VID],
+                                     capture_output=True, text=True, timeout=90)
+                  out = (r.stdout or "").strip().splitlines()
+                  err = (r.stderr or "").strip().splitlines()
+                  return (c, px, out[-1][:100] if out else ("ERR " + (err[-1][:120] if err else "?")))
+              except Exception as e:
+                  return (c, px, "EXC " + repr(e)[:80])
+
+          with cf.ThreadPoolExecutor(max_workers=12) as ex:
+              for r in ex.map(try_px, picked[:48]):
+                  print("PX", r[0], r[1], "=>", r[2])
+          PY
